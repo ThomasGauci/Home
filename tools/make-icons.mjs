@@ -38,7 +38,7 @@ function inDoor(x, y) { // porte arrondie en haut
   if (y >= 322) return true;
   return Math.hypot(x - 256, y - 322) <= 34;
 }
-const top = [255, 184, 132], bottom = [238, 112, 52], ink = [43, 19, 6];
+const top = [255, 163, 196], bottom = [232, 80, 138], ink = [46, 10, 25];
 
 function render(size) {
   const buf = Buffer.alloc(size * size * 3);

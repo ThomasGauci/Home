@@ -1,7 +1,7 @@
 // Service worker : met l'application (et le SDK Firebase copié en local) en cache pour le hors-ligne.
 // Pour publier une mise à jour : modifiez VERSION. L'app propose alors « Mettre à jour ».
 // Les données de la famille ne passent pas par ici : elles sont dans le cache Firestore (IndexedDB).
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const CACHE = `foyer-${VERSION}`;
 const ASSETS = [
   './',
