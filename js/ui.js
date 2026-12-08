@@ -278,3 +278,6 @@ export function errMsg(e) {
   if (c.includes('failed-precondition')) return "Action impossible hors connexion : réessayez une fois en ligne.";
   return e?.message || 'Une erreur est survenue.';
 }
+
+// Logo Foyer (même géométrie que icons/logo.svg, généré par tools/make-icons.mjs)
+export const LOGO_SVG = `<svg class="logo" viewBox="106 120 300 300" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"><polyline points="132,256 256,148 380,256"/><polyline points="172,222 172,392 340,392 340,222"/></g><path fill="currentColor" d="M256 366.4L213.6 324A30 30 0 0 1 256 281.6A30 30 0 0 1 298.4 324Z"/></svg>`;

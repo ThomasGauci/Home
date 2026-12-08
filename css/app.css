@@ -392,6 +392,7 @@ button.li:active { background: var(--glass); }
 .ob-hero { text-align: center; margin: 6vh 0 26px; }
 .ob-logo { width: 84px; height: 84px; margin: 0 auto 18px; border-radius: 24px; display: grid; place-items: center; background: linear-gradient(160deg, #ffa3c4, #e8508a); color: #2e0a19; box-shadow: 0 18px 40px -16px rgba(232, 80, 138, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.4); }
 .ob-logo .ic { width: 44px; height: 44px; stroke-width: 2; }
+.ob-logo .logo { width: 56px; height: 56px; }
 .ob-hero h1 { font-size: 32px; font-weight: 780; letter-spacing: -0.025em; margin-bottom: 8px; }
 .ob-hero p { color: var(--text-2); font-size: 16.5px; max-width: 32ch; margin: 0 auto; }
 .ob-body { flex: 1; }

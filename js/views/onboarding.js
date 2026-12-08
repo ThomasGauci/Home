@@ -1,7 +1,7 @@
 // Première utilisation : connexion → créer ou rejoindre un foyer → prénom et couleur
 // → contenus de départ (suggestions) → installation sur l'écran d'accueil.
 import { S } from '../store.js';
-import { icon, esc, pill, toast, errMsg, MEMBER_COLORS, colorHex, GOOGLE_LOGO, openSheet } from '../ui.js';
+import { icon, esc, pill, toast, errMsg, MEMBER_COLORS, colorHex, GOOGLE_LOGO, LOGO_SVG, openSheet } from '../ui.js';
 import { signInGoogle, sendLink, isEmailLink, storedEmail, completeLink, isStandalone, appleAvailable, signInApple, signOut } from '../auth.js';
 import { createHousehold, lookupInvite, joinHousehold, applyStarter, cleanCode, formatCode, forgetHousehold } from '../actions.js';
 import { STARTER_AISLES, STARTER_CATALOG, STARTER_TASKS, STARTER_RECIPES, STARTER_SHORTCUTS, OTHER_AISLE } from '../seed.js';
@@ -49,7 +49,7 @@ function frame(body, { back = false, foot = '' } = {}) {
 }
 
 function hero(ic, title, text) {
-  return `<div class="ob-hero"><div class="ob-logo">${icon(ic)}</div><h1>${title}</h1>${text ? `<p>${text}</p>` : ''}</div>`;
+  return `<div class="ob-hero"><div class="ob-logo">${ic === 'house' ? LOGO_SVG : icon(ic)}</div><h1>${title}</h1>${text ? `<p>${text}</p>` : ''}</div>`;
 }
 
 function render() {
