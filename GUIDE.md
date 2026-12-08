@@ -13,6 +13,7 @@ Vous n'avez besoin que d'un compte Google, d'un compte GitHub et d'un ordinateur
 8. [Créer les raccourcis Hue sur l'iPhone](#8-créer-les-raccourcis-hue-sur-liphone)
 9. [Publier une mise à jour](#9-publier-une-mise-à-jour)
 10. [Développer et tester en local (émulateurs)](#10-développer-et-tester-en-local-émulateurs)
+11. [Activer les fonctions serveur (notifications, Siri, import de recettes)](#11-activer-les-fonctions-serveur-notifications-siri-import-de-recettes)
 
 Annexes : [Connexion Apple](#annexe-a--connexion-apple-plus-tard) · [Philips Hue cloud](#annexe-b--api-philips-hue-cloud-plus-tard) · [Sauvegarde](#annexe-c--sauvegarde-et-restauration) · [Dépannage](#annexe-d--dépannage)
 
@@ -202,6 +203,10 @@ npm install
 ```
 
 ```powershell
+npm install --prefix functions
+```
+
+```powershell
 npm run emulators
 ```
 
@@ -219,6 +224,14 @@ npm run serve
 npm run test:rules
 ```
 
+- Tests de l'analyse de texte et des fonctions serveur (Siri, résumé des courses, tâches du jour, « Au magasin », import de recettes) :
+
+```powershell
+npm run test:server
+```
+
+- Les fonctions HTTP tournent dans l'émulateur (port 5001). Les fonctions planifiées (résumé des courses, rappel de 8 h) n'y sont pas déclenchées automatiquement : elles sont couvertes par `npm run test:server`.
+
 À savoir :
 
 - Le projet utilise `firebase-tools` 13, compatible avec Java 17. Les versions 14 et suivantes demandent **Java 21**. Si Java 21 est installé, vous pouvez mettre à jour : `npm i -D firebase-tools@latest`.
@@ -226,6 +239,69 @@ npm run test:rules
 - Les données des émulateurs sont effacées à chaque arrêt.
 - Si l'app semble bloquée sur d'anciennes données après un redémarrage des émulateurs, videz les données du site dans le navigateur (cache IndexedDB).
 - Pour tester en local contre le **vrai** projet, mettez `useEmulators` à `false` dans [js/firebase-config.js](js/firebase-config.js).
+
+## 11. Activer les fonctions serveur (notifications, Siri, import de recettes)
+
+Trois nouveautés passent par de petites fonctions serveur hébergées par Firebase, en Europe (`europe-west1`, Belgique) :
+
+- les **notifications** : articles ajoutés, quelqu'un part au magasin, tâches du jour à 8 h ;
+- l'**ajout par Siri sans ouvrir l'app** ;
+- l'**import d'une recette depuis un lien**.
+
+Le mode **« Au magasin »**, l'ajout par Siri **en ouvrant l'app** et le **collage d'une recette en texte** fonctionnent déjà sans elles.
+
+### 11.1 Passer au forfait Blaze
+
+Les fonctions serveur exigent le forfait **Blaze** (paiement à l'usage). Pour une famille, l'usage reste dans les quotas gratuits : quelques milliers d'appels par mois, pour un quota gratuit de 2 millions.
+
+1. Dans la console Firebase, en bas à gauche, cliquez sur **Forfait Spark › Mettre à niveau**, puis choisissez **Blaze** et associez un compte de facturation Google Cloud. C'est à vous de faire cette étape : elle demande un moyen de paiement.
+2. **Recommandé :** créez une alerte budgétaire. Dans <https://console.cloud.google.com/billing>, ouvrez **Budgets et alertes**, puis créez un budget de **1 €** avec alerte par e-mail.
+
+### 11.2 Enregistrer la clé secrète des notifications
+
+La clé privée des notifications a été générée sur votre ordinateur, dans `functions/.secret.local`. Ce fichier n'est **jamais envoyé sur GitHub**. Copiez la valeur qui suit `VAPID_PRIVATE_KEY=`, puis lancez :
+
+```powershell
+npx firebase functions:secrets:set VAPID_PRIVATE_KEY --project home-754d8
+```
+
+Collez la valeur quand elle est demandée. La clé publique correspondante est déjà dans [js/firebase-config.js](js/firebase-config.js) et [functions/config.js](functions/config.js).
+
+### 11.3 Déployer
+
+```powershell
+cd functions
+```
+
+```powershell
+npm install
+```
+
+```powershell
+cd ..
+```
+
+```powershell
+npx firebase deploy --only functions,firestore --project home-754d8
+```
+
+Au premier déploiement, Firebase active les services nécessaires (Cloud Functions, Cloud Build, Cloud Scheduler, Secret Manager) : comptez quelques minutes. S'il demande s'il doit nettoyer les anciennes images de conteneurs, répondez **Oui** avec **1 jour**.
+
+### 11.4 Allumer les fonctions dans l'app
+
+Dans [js/firebase-config.js](js/firebase-config.js), passez `serverFeatures` à `true`, augmentez `VERSION` dans [sw.js](sw.js), puis publiez (étape 9).
+
+### 11.5 Sur l'iPhone
+
+- **Notifications** : ouvrez Foyer **depuis l'écran d'accueil** (iOS 16.4 ou plus), puis **Maison › Notifications › Activer sur cet appareil**, et autorisez. Touchez **Envoyer un test**. Chaque personne active les notifications sur son propre iPhone et choisit ce qu'elle veut recevoir.
+- **Siri** : **Maison › Ajouter aux courses avec Siri**. Créez votre code personnel, puis suivez les 4 étapes affichées pour créer le raccourci « Courses ». Ensuite, dites « Dis Siri, courses », puis « du lait et des œufs ». Chaque code est personnel et révocable depuis le même écran.
+- **Recettes** : **Menus › +**, collez le lien d'une recette (Marmiton, 750g, la plupart des blogs), puis touchez **Importer**. Relisez les ingrédients avant d'enregistrer.
+
+À savoir :
+
+- Le **résumé des courses** part au plus toutes les 10 minutes et regroupe les ajouts : pas une notification par article. On n'est jamais prévenu de ses propres ajouts.
+- Si un site de recettes ne publie pas sa recette dans un format standard, l'import échoue proprement : utilisez **Coller le texte d'une recette**.
+- Pour tout arrêter : `npx firebase functions:delete itemsDigest taskReminders storeStarted quickAdd importRecipe testPush --project home-754d8`, puis remettez `serverFeatures` à `false`.
 
 ---
 

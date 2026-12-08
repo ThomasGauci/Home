@@ -10,6 +10,7 @@ import { migrateExport } from '../migrations.js';
 import { signOut, isStandalone } from '../auth.js';
 import { hooks, routeParams } from '../nav.js';
 import { STARTER_SHORTCUTS } from '../seed.js';
+import { notificationsSheet, siriSheet, pushSummary } from './extras.js';
 
 let root, ac;
 let ranId = null;
@@ -87,6 +88,12 @@ function render() {
     ${admin && S.members.length < 2 ? `<div class="banner">${icon('users')}<div>Invitez votre famille : chacun aura sa couleur, et tout se synchronise en temps réel. <button class="link-btn" data-a="invite">Inviter un membre</button></div></div>` : ''}
     ${!admin ? '<p class="hint">Seuls les administrateurs peuvent inviter ou retirer des membres.</p>' : ''}
 
+    <div class="section-head"><h3>${icon('sparkle')} Pratique</h3></div>
+    <div class="group">
+      <button class="li" data-a="notifs"><span class="li-ic">${icon('bell')}</span><div class="li-main"><div class="li-title">Notifications</div><div class="li-sub" id="push-sum">…</div></div>${icon('chevR', 'sm')}</button>
+      <button class="li" data-a="siri"><span class="li-ic">${icon('mic')}</span><div class="li-main"><div class="li-title">Ajouter aux courses avec Siri</div><div class="li-sub">« Dis Siri, courses : du lait et des œufs »</div></div>${icon('chevR', 'sm')}</button>
+    </div>
+
     <div class="section-head"><h3>${icon('house')} Foyer</h3></div>
     <div class="group">
       ${admin ? `<button class="li" data-a="rename"><span class="li-ic">${icon('edit')}</span><div class="li-main"><div class="li-title">Nom du foyer</div><div class="li-sub">${esc(h?.name || '')}</div></div>${icon('chevR', 'sm')}</button>` : ''}
@@ -104,6 +111,7 @@ function render() {
     </div>
     <p class="hint center mt">Foyer · thème ${matchMedia('(prefers-color-scheme: light)').matches ? 'clair' : 'sombre'} (suit le réglage de l’iPhone)<br><span id="ver"></span></p>`;
   navigator.serviceWorker?.controller?.postMessage('VERSION');
+  pushSummary().then((t) => { const el = root?.querySelector('#push-sum'); if (el) el.textContent = t; }).catch(() => {});
 }
 navigator.serviceWorker?.addEventListener('message', (e) => {
   if (e.data?.version) { const v = document.getElementById('ver'); if (v) v.textContent = `Version ${e.data.version}`; }
@@ -120,6 +128,8 @@ async function onClick(e) {
       case 'newLight': editLight(null); break;
       case 'starterLights': for (const [i, s] of STARTER_SHORTCUTS.entries()) await saveShortcut({ ...s, order: i }); toast('4 boutons ajoutés : créez les raccourcis du même nom sur l’iPhone.'); break;
       case 'guide': guideSheet(); break;
+      case 'notifs': await notificationsSheet(); break;
+      case 'siri': await siriSheet(); break;
       case 'invite': inviteSheet(); break;
       case 'member': memberSheet(member(id)); break;
       case 'profile': profileSheet(); break;

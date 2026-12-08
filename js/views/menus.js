@@ -3,6 +3,8 @@ import { S, watchMeals, defaultList, member } from '../store.js';
 import { icon, esc, toast, errMsg, openSheet, confirmSheet, today, addDays, weekStart, fmtDate, parseNum, fmtQty, plural, normalize, reducedMotion } from '../ui.js';
 import { setMeal, clearMeal, moveMeal, mealId, weekIngredients, sendIngredients, describeIngredient, saveRecipe, deleteRecipe, ideas, guessAisle } from '../actions.js';
 import { STARTER_RECIPES } from '../seed.js';
+import { parseLine, recipeFromText } from '../parse.js';
+import { server, callServer } from '../firebase.js';
 import { go } from '../nav.js';
 
 let root, ac;
@@ -242,14 +244,46 @@ function recipeSheet(r) {
       ${r.source === 'suggestion' ? `<div class="suggestion-note">${icon('sparkle')}<div>Recette suggérée au départ : adaptez-la à votre façon.</div></div>` : ''}
       <div class="label" style="margin:0 2px 8px">Ingrédients</div>
       <div class="group">${ingList(r, r.servings)}</div>
-      ${r.steps?.length ? `<div class="label" style="margin:16px 2px 8px">Étapes</div><ol class="steps-list">${r.steps.map((x) => `<li><div>${esc(x)}</div></li>`).join('')}</ol>` : ''}`,
+      ${r.steps?.length ? `<div class="label" style="margin:16px 2px 8px">Étapes</div><ol class="steps-list">${r.steps.map((x) => `<li><div>${esc(x)}</div></li>`).join('')}</ol>` : ''}
+      ${r.url ? `<a class="btn sm block mt" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${icon('link')} Voir la recette d’origine</a>` : ''}`,
     footer: `<div class="row2"><button class="btn" data-sa="edit">${icon('edit')} Modifier</button><button class="btn primary" data-sa="plan">Planifier</button></div>`,
     actions: { edit: () => { s.close(); editRecipe(r); }, plan: () => { s.close(); planRecipeSheet(r); } },
   });
 }
 
-function editRecipe(r) {
-  const d = r ? JSON.parse(JSON.stringify({ ...r, lastPlanned: r.lastPlanned || null })) : { name: '', servings: 4, prepTime: null, tags: [], ingredients: [{ name: '', qty: null, unit: '' }], steps: [] };
+/** Recette importée (lien ou texte collé) → brouillon prêt à relire dans l'éditeur. */
+function draftFrom(x, url = null) {
+  const ingredients = (x.ingredients || []).map((l) => parseLine(l)).filter((i) => i.name)
+    .map((i) => ({ name: i.note ? `${i.name} (${i.note})`.slice(0, 80) : i.name, qty: i.qty, unit: i.unit }));
+  const kw = (x.keywords || []).map((k) => k.toLowerCase());
+  return {
+    name: x.name || '', servings: x.servings || 4, prepTime: x.prepTime || null,
+    tags: TAGS.filter((t) => kw.some((k) => k.includes(t))).concat(x.prepTime && x.prepTime <= 30 ? ['rapide'] : []),
+    ingredients: ingredients.length ? ingredients : [{ name: '', qty: null, unit: '' }],
+    steps: x.steps || [], url, source: url ? 'web' : 'famille',
+  };
+}
+
+function pasteSheet(onDone) {
+  const s = openSheet({
+    title: 'Coller une recette', cls: 'tall',
+    body: `<p class="muted" style="margin-bottom:10px">Collez la liste des ingrédients (une ligne par ingrédient), et si vous le souhaitez les étapes après une ligne « Préparation ».</p>
+      <textarea class="input" id="ps-t" rows="12" placeholder="200 g de farine&#10;3 œufs&#10;50 cl de lait&#10;&#10;Préparation&#10;Mélanger la farine et les œufs…"></textarea>`,
+    footer: `<button class="btn primary block" data-sa="ok">Remplir la recette</button>`,
+    actions: {
+      ok: () => {
+        const x = recipeFromText(s.$('#ps-t').value);
+        if (!x.ingredients.length && !x.steps.length) { s.$('#ps-t').focus(); return; }
+        s.close(); onDone(x);
+      },
+    },
+    onMount: (api) => api.$('#ps-t').focus(),
+  });
+}
+
+function editRecipe(r, prefill = null) {
+  const d = r ? JSON.parse(JSON.stringify({ ...r, lastPlanned: r.lastPlanned || null }))
+    : prefill || { name: '', servings: 4, prepTime: null, tags: [], ingredients: [{ name: '', qty: null, unit: '' }], steps: [] };
   const tags = new Set(d.tags || []);
   const ingRow = (i, k) => `<div class="row" style="margin-bottom:8px" data-row="${k}">
       <input class="input" style="width:70px;text-align:center" data-f="qty" value="${i.qty ?? ''}" inputmode="decimal" placeholder="Qté" aria-label="Quantité">
@@ -258,7 +292,13 @@ function editRecipe(r) {
       <button type="button" class="icon-btn sm ghost" data-sa="rmIng" data-k="${k}" aria-label="Retirer">${icon('x')}</button></div>`;
   const s = openSheet({
     title: r ? 'Modifier la recette' : 'Nouvelle recette', cls: 'tall',
-    body: `<form id="rf">
+    body: `${r || prefill ? '' : `<div class="import-box">
+        <div class="label" style="margin:0 2px 8px">Importer une recette</div>
+        ${server.enabled ? `<form class="row" id="rf-url"><input class="input grow" name="url" type="url" inputmode="url" placeholder="Lien d’une recette (Marmiton, blog…)" autocomplete="off"><button class="btn soft" data-sa="importUrl">Importer</button></form>` : ''}
+        <button type="button" class="btn sm block ${server.enabled ? 'mt-s' : ''}" data-sa="paste">${icon('note')} Coller le texte d’une recette</button>
+      </div>`}
+      ${prefill?.url ? `<div class="suggestion-note">${icon('sparkle')}<div>Recette importée : relisez les ingrédients avant d’enregistrer.</div></div>` : ''}
+      <form id="rf">
       <label class="field"><span>Nom</span><input class="input" name="name" value="${esc(d.name)}" maxlength="80" required placeholder="Gratin dauphinois"></label>
       <div class="field-row"><label class="field"><span>Portions</span><input class="input" name="servings" inputmode="numeric" value="${d.servings}"></label>
         <label class="field"><span>Préparation (min)</span><input class="input" name="prepTime" inputmode="numeric" value="${d.prepTime ?? ''}" placeholder="30"></label></div>
@@ -269,6 +309,19 @@ function editRecipe(r) {
     </form>`,
     footer: r ? `<div class="row2"><button class="btn danger" data-sa="del">${icon('trash')} Supprimer</button><button class="btn primary" data-sa="save">Enregistrer</button></div>` : `<button class="btn primary block" data-sa="save">Créer la recette</button>`,
     actions: {
+      paste: () => pasteSheet((x) => { const nm = s.$('[name=name]').value.trim(); s.close(); editRecipe(null, { ...draftFrom(x), name: nm }); }),
+      importUrl: async (b) => {
+        const url = s.$('#rf-url [name=url]').value.trim();
+        if (!/^https?:\/\//i.test(url)) { s.$('#rf-url [name=url]').focus(); toast('Collez l’adresse complète de la recette (https://…).'); return; }
+        b.disabled = true; b.textContent = 'Import…';
+        try {
+          const res = await callServer('importRecipe', { url });
+          s.close(); editRecipe(null, draftFrom(res.recipe, url));
+        } catch (err) {
+          b.disabled = false; b.textContent = 'Importer';
+          toast(err.status === 422 ? 'Aucune recette trouvée sur cette page : essayez « Coller le texte ».' : errMsg(err), { kind: 'error', ms: 6000 });
+        }
+      },
       tag: (b) => { const t = b.dataset.t; tags.has(t) ? tags.delete(t) : tags.add(t); b.classList.toggle('on'); },
       addIng: () => { const box = s.$('#rf-ing'); box.insertAdjacentHTML('beforeend', ingRow({ name: '', qty: null, unit: '' }, box.children.length + Date.now())); box.lastElementChild.querySelector('[data-f=name]').focus(); },
       rmIng: (b) => b.closest('[data-row]').remove(),
@@ -281,7 +334,7 @@ function editRecipe(r) {
           return { name, qty: parseNum(row.querySelector('[data-f=qty]').value), unit: row.querySelector('[data-f=unit]').value.trim(), aisleId: prev?.aisleId || guessAisle(name) };
         }).filter((i) => i.name);
         try {
-          await saveRecipe({ id: r?.id, name: f.name.trim(), servings: parseInt(f.servings, 10) || 4, prepTime: parseInt(f.prepTime, 10) || null, tags: [...tags], ingredients, steps: f.steps.split('\n'), lastPlanned: d.lastPlanned, source: r?.source || 'famille' });
+          await saveRecipe({ id: r?.id, name: f.name.trim(), servings: parseInt(f.servings, 10) || 4, prepTime: parseInt(f.prepTime, 10) || null, tags: [...tags], ingredients, steps: f.steps.split('\n'), lastPlanned: d.lastPlanned, source: r?.source || d.source || 'famille', url: d.url || null });
           s.close(); toast(r ? 'Recette enregistrée' : 'Recette ajoutée');
         } catch (err) { toast(errMsg(err), { kind: 'error' }); }
       },
@@ -292,6 +345,7 @@ function editRecipe(r) {
     },
   });
   s.$('#rf').addEventListener('submit', (e) => e.preventDefault());
+  s.$('#rf-url')?.addEventListener('submit', (e) => { e.preventDefault(); s.$('[data-sa=importUrl]').click(); });
 }
 
 // ---------- Glisser-déposer des repas (maintien puis glissement) ----------

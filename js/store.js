@@ -26,6 +26,7 @@ export const S = {
   mealsRange: null,
   activity: [],
   shortcuts: [],
+  presence: [],           // « Au magasin » : qui fait les courses
   loaded: new Set(),      // collections reçues au moins une fois
   fresh: new Set(),       // ids modifiés à distance, à mettre en évidence au prochain rendu
   online: navigator.onLine,
@@ -113,7 +114,7 @@ export function stopAll() {
   unsubs.clear(); meta.clear();
   Object.assign(S, {
     hid: null, household: null, me: null, members: [], aisles: [], lists: [], items: [], history: [], catalog: [],
-    tasks: [], doneTasks: [], recipes: [], meals: new Map(), mealsRange: null, activity: [], shortcuts: [],
+    tasks: [], doneTasks: [], recipes: [], meals: new Map(), mealsRange: null, activity: [], shortcuts: [], presence: [],
     accessLost: false,
   });
   S.loaded.clear(); S.fresh.clear();
@@ -147,6 +148,7 @@ export function openHousehold(hid, onMembership) {
   listen('recipes', H(hid, 'recipes'), (s) => { S.recipes = s.docs.map(fromSnap).sort((a, b) => a.name.localeCompare(b.name, 'fr')); });
   listen('activity', query(H(hid, 'activity'), orderBy('at', 'desc'), limit(25)), (s) => { S.activity = s.docs.map(fromSnap); });
   listen('shortcuts', query(H(hid, 'shortcuts'), orderBy('order')), (s) => { S.shortcuts = s.docs.map(fromSnap); });
+  listen('presence', H(hid, 'presence'), (s) => { S.presence = s.docs.map(fromSnap); });
   watchMeals(weekStart(today()));
 }
 
@@ -182,4 +184,9 @@ export const member = (id) => S.members.find((m) => m.id === id) || null;
 export const firstName = (id) => member(id)?.name || "Quelqu'un";
 export const defaultList = () => S.lists.find((l) => l.isDefault) || S.lists[0] || null;
 export const isAdmin = () => S.me?.role === 'admin';
+/** Personnes « au magasin » (moins de 3 h), soi-même compris si `withMe`. */
+export const STORE_TTL = 3 * 3600 * 1000;
+export const shoppers = (withMe = false) => S.presence
+  .filter((p) => (withMe || p.id !== S.uid) && p.since && Date.now() - p.since.getTime() < STORE_TTL && member(p.id));
+export const myPresence = () => S.presence.find((p) => p.id === S.uid && p.since && Date.now() - p.since.getTime() < STORE_TTL) || null;
 export const aisle = (id) => S.aisles.find((a) => a.id === id) || null;

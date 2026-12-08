@@ -10,7 +10,9 @@ import * as Tasks from './views/tasks.js';
 import * as Menus from './views/menus.js';
 import * as House from './views/house.js';
 import * as Onboarding from './views/onboarding.js';
-import { hooks, go } from './nav.js';
+import { hooks, go, routeParams } from './nav.js';
+import { addFromText, savePushSubscription } from './actions.js';
+import { server } from './firebase.js';
 
 const main = document.getElementById('view');
 const tabbar = document.getElementById('tabbar');
@@ -43,6 +45,11 @@ if ('serviceWorker' in navigator) {
     });
     setInterval(() => reg.update().catch(() => {}), 60 * 60 * 1000);
   }).catch(() => {});
+  // Messages du service worker : ouvrir l'écran d'une notification, réenregistrer un abonnement renouvelé.
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    if (e.data?.open) location.href = e.data.open;
+    if (e.data?.resubscribe) refreshPush(true);
+  });
   let reloading = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloading) { reloading = true; location.reload(); } });
 }
@@ -71,8 +78,9 @@ function mountView(key, view, ...args) {
 
 function showApp() {
   mode = 'app';
+  queueMicrotask(flushPendingAdd);
   document.body.classList.remove('no-tabbar');
-  tabbar.hidden = false;
+  tabbar.hidden = document.body.classList.contains('store-mode');
   const id = routeId();
   renderTabbar(id);
   mountView('tab:' + id, TABS.find((t) => t.id === id).view);
@@ -101,7 +109,25 @@ tabbar.addEventListener('click', (e) => {
   if (routeId() === b.dataset.tab) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
   go(b.dataset.tab);
 });
-addEventListener('hashchange', () => { if (mode === 'app') showApp(); });
+addEventListener('hashchange', () => { capturePendingAdd(); if (mode === 'app') showApp(); });
+
+// ---------- Ajout depuis Siri ou un lien : #/courses?add=du lait, des œufs ----------
+let pendingAdd = null;
+function capturePendingAdd() {
+  const add = routeParams().get('add');
+  if (!add) return;
+  pendingAdd = add.slice(0, 500);
+  history.replaceState(null, '', location.pathname + location.search + '#/courses');
+}
+capturePendingAdd();
+async function flushPendingAdd() {
+  if (!pendingAdd || mode !== 'app' || !S.loaded.has('lists') || !S.loaded.has('items') || !S.loaded.has('aisles')) return;
+  const text = pendingAdd; pendingAdd = null;
+  try {
+    const names = await addFromText(text);
+    toast(names.length ? `Ajouté aux courses : ${names.join(', ')}` : 'Rien à ajouter : dites par exemple « du lait et des œufs ».', { ms: 5000 });
+  } catch (e) { toast(errMsg(e), { kind: 'error' }); }
+}
 
 // ---------- Indicateur de synchronisation ----------
 // N'affiche jamais « synchronisé » sans confirmation : seuls les états hors ligne / en attente sont signalés.
@@ -127,13 +153,26 @@ subscribe((kinds) => {
   if (kinds.has('sync')) renderSync();
   if (mode === 'app') {
     if (kinds.has('items')) renderTabbar(routeId());
+    if (pendingAdd) flushPendingAdd();
     current?.update?.(kinds);
     // Les éléments modifiés à distance restent mis en évidence le temps de l'animation.
     const ids = [...S.fresh];
     if (ids.length) setTimeout(() => ids.forEach((id) => S.fresh.delete(id)), 1700);
   }
-  if (kinds.has('household')) checkSchema();
+  if (kinds.has('household')) { checkSchema(); refreshPush(); }
 });
+
+// ---------- Notifications : garder l'abonnement de cet appareil à jour (une fois par session) ----------
+let pushChecked = false;
+async function refreshPush(force = false) {
+  if ((pushChecked && !force) || !server.enabled || !S.uid || !('PushManager' in window) || Notification.permission !== 'granted') return;
+  pushChecked = true;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) await savePushSubscription(sub);
+  } catch (e) { console.warn('Notifications', e); }
+}
 
 // ---------- Migrations ----------
 let migrating = false;

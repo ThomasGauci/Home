@@ -1,10 +1,11 @@
 // Accueil : le tableau de bord du jour, vivant même au premier jour.
-import { S, member } from '../store.js';
+import { S, member, shoppers, myPresence } from '../store.js';
 import { icon, esc, pill, today, fmtDate, timeAgo, plural, toast } from '../ui.js';
 import { mealId, frequentItems } from '../actions.js';
 import { bucket, mineFilter, taskRow, doComplete, editTask } from './tasks.js';
 import { lightButton, runLight } from './house.js';
 import { go } from '../nav.js';
+import { sinceText } from './shopping.js';
 
 let root, ac;
 
@@ -30,6 +31,13 @@ function greeting() {
   return 'Bonne nuit';
 }
 
+function storeBanner() {
+  if (myPresence()) return `<button class="banner accent store-banner block-btn" data-a="go" data-to="courses">${icon('store')}<div><b>Vous êtes au magasin.</b> Reprendre la liste</div>${icon('chevR', 'sm')}</button>`;
+  const o = shoppers();
+  if (!o.length) return '';
+  return `<button class="banner accent store-banner block-btn" data-a="go" data-to="courses">${icon('store')}<div><b>${esc(o.map((p) => member(p.id).name).join(' et '))} ${o.length > 1 ? 'sont' : 'est'} au magasin</b> ${esc(sinceText(o[0].since))} : il est encore temps d’ajouter ce qui manque.</div>${icon('chevR', 'sm')}</button>`;
+}
+
 function render() {
   const t0 = today();
   const name = S.me?.name || '';
@@ -46,6 +54,7 @@ function render() {
     <div class="page-head hello"><div><div class="eyebrow">${fmtDate(t0, { weekday: 'long', day: 'numeric', month: 'long' })}</div>
       <h1>${greeting()}${name ? `, ${esc(name)}` : ''}</h1></div>
       <div class="head-actions">${pill(S.me, 'lg')}</div></div>
+    ${storeBanner()}
 
     <div class="today-grid">
       ${mealTile('Midi', 'sun', lunch)}

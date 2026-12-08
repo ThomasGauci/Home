@@ -3,7 +3,7 @@
 // Les transactions (qui exigent le réseau) sont utilisées en ligne là où deux personnes peuvent agir en même temps.
 import {
   doc, collection, setDoc, updateDoc, deleteDoc, getDoc, getDocs, getDocsFromServer, getDocsFromCache,
-  writeBatch, runTransaction, serverTimestamp, increment, arrayUnion, Timestamp, deleteField,
+  writeBatch, runTransaction, serverTimestamp, increment, arrayUnion, Timestamp, deleteField, query, where,
 } from '../vendor/firebase/firebase-firestore.js';
 import { db } from './firebase.js';
 import { S, defaultList, firstName } from './store.js';
@@ -11,6 +11,7 @@ import { keyOf, normalize, today, addDays, fmtQty } from './ui.js';
 import { nextDue, firstDue } from './recurrence.js';
 import { STARTER_AISLES, OTHER_AISLE } from './seed.js';
 import { SCHEMA_VERSION } from './migrations.js';
+import { guessAisleFrom, splitEntries } from './parse.js';
 
 const hdoc = (...p) => doc(db, 'households', S.hid, ...p);
 const hcol = (...p) => collection(db, 'households', S.hid, ...p);
@@ -93,12 +94,16 @@ export async function lookupInvite(code) {
 
 export async function joinHousehold(invite, { memberName, color }) {
   const uid = S.uid;
-  const b = writeBatch(db);
-  b.set(doc(db, 'households', invite.householdId, 'members', uid), {
-    name: clip(memberName, 30), color, role: 'member', joinedAt: serverTimestamp(), invite: invite.code, by: uid, updatedAt: serverTimestamp(),
-  });
-  b.set(doc(collection(db, 'households', invite.householdId, 'activity')), { type: 'member', text: `${clip(memberName, 30)} a rejoint le foyer`, by: uid, at: serverTimestamp() });
-  await b.commit();
+  // Adhésion déjà enregistrée (rejoindre interrompu avant la fin, app fermée…) : on reprend à l'étape suivante.
+  const already = await getDoc(doc(db, 'households', invite.householdId, 'members', uid)).then((d) => d.exists()).catch(() => false);
+  if (!already) {
+    const b = writeBatch(db);
+    b.set(doc(db, 'households', invite.householdId, 'members', uid), {
+      name: clip(memberName, 30), color, role: 'member', joinedAt: serverTimestamp(), invite: invite.code, by: uid, updatedAt: serverTimestamp(),
+    });
+    b.set(doc(collection(db, 'households', invite.householdId, 'activity')), { type: 'member', text: `${clip(memberName, 30)} a rejoint le foyer`, by: uid, at: serverTimestamp() });
+    await b.commit();
+  }
   await setDoc(doc(db, 'users', uid), { households: arrayUnion(invite.householdId), current: invite.householdId, updatedAt: serverTimestamp() }, { merge: true });
 }
 
@@ -148,27 +153,9 @@ export const switchHousehold = (hid) => setDoc(doc(db, 'users', S.uid), { curren
 // Courses
 // ============================================================================
 /** Devine le rayon d'un article : historique du foyer, puis catalogue, puis mots-clés. */
-export function guessAisle(name) {
-  const k = keyOf(name);
-  const h = S.history.find((x) => x.id === k);
-  if (h?.aisleId && S.aisles.some((a) => a.id === h.aisleId)) return h.aisleId;
-  const n = normalize(name);
-  const c = S.catalog.find((x) => keyOf(x.n) === k) || S.catalog.find((x) => normalize(x.n).startsWith(n) || n.startsWith(normalize(x.n)));
-  if (c && S.aisles.some((a) => a.id === c.a)) return c.a;
-  const rules = [
-    [/(pomme|banane|salade|tomate|carotte|oignon|legume|fruit|citron|herbe|courgette|poivron|ail\b)/, 'fruits'],
-    [/(pain|baguette|brioche|croissant)/, 'boulangerie'],
-    [/(lait|yaourt|fromage|creme|beurre|oeuf|jambon)/, 'frais'],
-    [/(poulet|boeuf|porc|viande|steak|saucisse|poisson|saumon|crevette)/, 'boucherie'],
-    [/(surgele|glace|congel)/, 'surgeles'],
-    [/(eau|jus|biere|vin|soda|sirop)/, 'boissons'],
-    [/(shampo|savon|dentifrice|deodorant|gel douche|coton)/, 'hygiene'],
-    [/(lessive|eponge|nettoyant|javel|sac poubelle|vaisselle)/, 'entretien'],
-    [/(couche|bebe|lingette|biberon)/, 'bebe'],
-  ];
-  for (const [re, id] of rules) if (re.test(n) && S.aisles.some((a) => a.id === id)) return id;
-  return S.aisles.some((a) => a.id === OTHER_AISLE.id) ? OTHER_AISLE.id : (S.aisles[0]?.id || OTHER_AISLE.id);
-}
+export const guessAisle = (name) => guessAisleFrom(name, {
+  history: S.history, catalog: S.catalog, aisleIds: new Set(S.aisles.map((a) => a.id)), otherId: OTHER_AISLE.id,
+});
 
 /** Ajoute un article ; s'il est déjà dans la liste, on cumule les quantités. */
 export async function addItem({ name, qty = null, unit = '', note = '', aisleId, listId, sources = [] }, { log = true } = {}) {
@@ -254,6 +241,25 @@ export async function clearCart(listId) {
   await commitChunks(ops);
   return inCart.length;
 }
+
+/**
+ * Ajout en texte libre (dictée Siri, lien « ?add= ») : « du lait, des œufs et 2 kg de pommes ».
+ * Renvoie les noms ajoutés.
+ */
+export async function addFromText(text, listId) {
+  const entries = splitEntries(text);
+  if (!entries.length) return [];
+  for (const e of entries) await addItem({ name: e.name, qty: e.qty, unit: e.unit, note: e.note, listId }, { log: false });
+  const b = writeBatch(db);
+  const names = entries.map((e) => e.name.toLowerCase());
+  logActivity(b, 'item', `${firstName(S.uid)} a ajouté ${names.length > 3 ? `${names.slice(0, 3).join(', ')}…` : names.join(', ')}`);
+  await commitNoWait(b);
+  return entries.map((e) => e.name);
+}
+
+// ---------- « Au magasin » ----------
+export const startShopping = (listId) => fire(setDoc(hdoc('presence', S.uid), { listId, since: serverTimestamp(), ...stamp() }));
+export const stopShopping = () => fire(deleteDoc(hdoc('presence', S.uid)));
 
 export function suggestions(text, listId) {
   const n = normalize(text);
@@ -381,6 +387,7 @@ function recipeData(r) {
     steps: (r.steps || []).map((s) => clip(s, 500)).filter(Boolean).slice(0, 40),
     lastPlanned: r.lastPlanned || null,
     source: r.source || 'famille',
+    url: /^https?:\/\//.test(r.url || '') ? clip(r.url, 500) : null,
     ...stamp(),
   };
 }
@@ -546,5 +553,41 @@ export async function importData(json, { migrate } = {}) {
   await commitChunks(ops);
   return ops.length - 1;
 }
+
+// ============================================================================
+// Siri : jetons personnels pour ajouter aux courses sans ouvrir l'app
+// ============================================================================
+async function sha256hex(text) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+/** Crée un jeton (affiché une seule fois) ; seule son empreinte est enregistrée. */
+export async function createSiriToken(label) {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const token = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const hash = await sha256hex(token);
+  await setDoc(doc(db, 'apiTokens', hash), { uid: S.uid, hid: S.hid, label: clip(label, 40) || 'iPhone', createdAt: serverTimestamp() });
+  return token;
+}
+export async function mySiriTokens() {
+  const snap = await getDocs(query(collection(db, 'apiTokens'), where('uid', '==', S.uid)));
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((t) => t.hid === S.hid);
+}
+export const revokeSiriToken = (id) => deleteDoc(doc(db, 'apiTokens', id));
+
+// ============================================================================
+// Notifications : abonnements par appareil et préférences par personne
+// ============================================================================
+export const pushId = async (endpoint) => (await sha256hex(endpoint)).slice(0, 40);
+export async function savePushSubscription(sub) {
+  const j = sub.toJSON();
+  await setDoc(doc(db, 'users', S.uid, 'push', await pushId(j.endpoint)), {
+    endpoint: j.endpoint, keys: { p256dh: j.keys.p256dh, auth: j.keys.auth }, ua: clip(navigator.userAgent, 200), createdAt: serverTimestamp(),
+  });
+}
+export async function deletePushSubscription(endpoint) {
+  await deleteDoc(doc(db, 'users', S.uid, 'push', await pushId(endpoint)));
+}
+export const setNotifyPrefs = (notify) => setDoc(doc(db, 'users', S.uid), { notify, updatedAt: serverTimestamp() }, { merge: true });
 
 export { deleteField };

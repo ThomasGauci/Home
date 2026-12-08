@@ -23,3 +23,10 @@ export const emulatorHost = '127.0.0.1';
 // Connexion Apple : nécessite un compte Apple Developer payant (Services ID + clé).
 // Le bouton apparaîtra automatiquement quand vous passerez ceci à true (voir GUIDE.md, annexe).
 export const enableAppleSignIn = false;
+
+// ---------- Fonctions serveur (notifications, Siri, import de recettes) ----------
+// Elles demandent le forfait Blaze (voir GUIDE.md, étape 11). Passez `serverFeatures` à true une fois déployées.
+export const serverFeatures = false;
+export const functionsRegion = 'europe-west1';
+// Clé publique des notifications (Web Push / VAPID). La clé privée correspondante reste côté serveur.
+export const vapidPublicKey = 'BAimvL5fbuTzn9JChlw5tt488tir2G1AMlXyjPPhuXO92DJeEImjwGH17YaEejseCn8cZeFRs5x6ZTE8d_XeQXo';

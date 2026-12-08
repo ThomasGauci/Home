@@ -189,3 +189,54 @@ test("le fil d'activité est en ajout seul et au nom de son auteur", async () =>
   await assertSucceeds(setDoc(doc(bob, 'households', HID, 'activity', 'a3'), { type: 'item', text: 'Bob a ajouté du pain', by: 'bob', at: serverTimestamp() }));
   await assertFails(updateDoc(doc(bob, 'households', HID, 'activity', 'a3'), { text: 'modifié' }));
 });
+
+// ---------------------------------------------------------------------------
+// Nouveautés 1.2 : « Au magasin », jetons Siri, notifications, lien de recette
+// ---------------------------------------------------------------------------
+const presence = (uid) => ({ listId: 'l1', since: serverTimestamp(), ...stamp(uid) });
+
+test('« Au magasin » : chacun gère sa propre présence, les autres membres la voient', async () => {
+  await assertSucceeds(setDoc(doc(as('bob'), 'households', HID, 'presence', 'bob'), presence('bob')));
+  await assertSucceeds(getDocs(collection(as('alice'), 'households', HID, 'presence')));
+  await assertFails(setDoc(doc(as('bob'), 'households', HID, 'presence', 'alice'), presence('bob')));
+  await assertFails(setDoc(doc(as('eve'), 'households', HID, 'presence', 'eve'), presence('eve')));
+  await assertFails(getDocs(collection(as('eve'), 'households', HID, 'presence')));
+  await assertFails(setDoc(doc(as('bob'), 'households', HID, 'presence', 'bob'), { ...presence('bob'), notifiedAt: serverTimestamp() }));
+  await assertSucceeds(deleteDoc(doc(as('bob'), 'households', HID, 'presence', 'bob')));
+});
+
+const HASH = 'a'.repeat(64);
+const token = (uid, hid = HID) => ({ uid, hid, label: 'iPhone', createdAt: serverTimestamp() });
+
+test('jetons Siri : créés pour soi et pour son foyer, invisibles des autres', async () => {
+  await assertSucceeds(setDoc(doc(as('bob'), 'apiTokens', HASH), token('bob')));
+  await assertSucceeds(getDoc(doc(as('bob'), 'apiTokens', HASH)));
+  await assertSucceeds(getDocs(query(collection(as('bob'), 'apiTokens'), where('uid', '==', 'bob'))));
+  await assertFails(getDoc(doc(as('alice'), 'apiTokens', HASH)));
+  await assertFails(getDocs(collection(as('alice'), 'apiTokens')));
+  await assertFails(deleteDoc(doc(as('alice'), 'apiTokens', HASH)));
+  // Pour quelqu'un d'autre, ou pour un foyer dont on n'est pas membre : refusé.
+  await assertFails(setDoc(doc(as('bob'), 'apiTokens', 'b'.repeat(64)), token('alice')));
+  await assertFails(setDoc(doc(as('eve'), 'apiTokens', 'c'.repeat(64)), token('eve')));
+  await assertFails(setDoc(doc(as('bob'), 'apiTokens', 'court'), token('bob')));
+  await assertSucceeds(deleteDoc(doc(as('bob'), 'apiTokens', HASH)));
+});
+
+const sub = () => ({ endpoint: 'https://web.push.apple.com/abc123', keys: { p256dh: 'B'.repeat(87), auth: 'x'.repeat(22) }, ua: 'iPhone', createdAt: serverTimestamp() });
+
+test('notifications : abonnements et préférences réservés à leur propriétaire', async () => {
+  await assertSucceeds(setDoc(doc(as('bob'), 'users', 'bob', 'push', 'dev1'), sub()));
+  await assertFails(getDoc(doc(as('alice'), 'users', 'bob', 'push', 'dev1')));
+  await assertFails(setDoc(doc(as('alice'), 'users', 'bob', 'push', 'dev2'), sub()));
+  await assertFails(setDoc(doc(as('bob'), 'users', 'bob', 'push', 'dev3'), { ...sub(), endpoint: 'http://insecure.example/x' }));
+  await assertSucceeds(setDoc(doc(as('bob'), 'users', 'bob'), { households: [HID], current: HID, notify: { items: false, tasks: true, store: true }, updatedAt: serverTimestamp() }));
+  await assertFails(setDoc(doc(as('bob'), 'users', 'bob'), { households: [HID], notify: { items: 'oui' }, updatedAt: serverTimestamp() }));
+  await assertFails(setDoc(doc(as('bob'), 'users', 'bob'), { households: [HID], notify: { spam: true }, updatedAt: serverTimestamp() }));
+});
+
+test('recette : le lien d’origine doit être une adresse web', async () => {
+  const r = (url) => ({ name: 'Crêpes', servings: 4, prepTime: 20, tags: [], ingredients: [], steps: [], lastPlanned: null, source: 'web', url, ...stamp('bob') });
+  await assertSucceeds(setDoc(doc(as('bob'), 'households', HID, 'recipes', 'r1'), r('https://www.example.fr/crepes')));
+  await assertSucceeds(setDoc(doc(as('bob'), 'households', HID, 'recipes', 'r2'), r(null)));
+  await assertFails(setDoc(doc(as('bob'), 'households', HID, 'recipes', 'r3'), r('javascript:alert(1)')));
+});

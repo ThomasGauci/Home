@@ -1,0 +1,13 @@
+{
+  "name": "foyer-functions",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "engines": { "node": "20" },
+  "description": "Fonctions serveur de Foyer (région UE) : notifications, ajout par Siri, import de recettes.",
+  "dependencies": {
+    "firebase-admin": "^12.7.0",
+    "firebase-functions": "^5.1.1",
+    "web-push": "^3.6.7"
+  }
+}

@@ -30,9 +30,33 @@ service cloud.firestore {
     match /users/{userId} {
       allow read, delete: if signedIn() && uid() == userId;
       allow create, update: if signedIn() && uid() == userId
-        && only(['households', 'current', 'updatedAt'])
+        && only(['households', 'current', 'notify', 'updatedAt'])
         && d().households is list && d().households.size() <= 20
-        && optStr('current', 64);
+        && optStr('current', 64)
+        && (!('notify' in d()) || (d().notify is map && d().notify.keys().hasOnly(['items', 'tasks', 'store'])
+            && d().notify.get('items', true) is bool && d().notify.get('tasks', true) is bool && d().notify.get('store', true) is bool));
+
+      // Abonnements aux notifications (un document par appareil) : lus seulement par leur propriétaire et le serveur.
+      match /push/{id} {
+        allow read, delete: if signedIn() && uid() == userId;
+        allow create, update: if signedIn() && uid() == userId && id.size() <= 64
+          && only(['endpoint', 'keys', 'ua', 'createdAt'])
+          && str(d().endpoint, 10, 1000) && d().endpoint.matches('^https://.*')
+          && d().keys is map && d().keys.keys().hasOnly(['p256dh', 'auth'])
+          && str(d().keys.p256dh, 20, 200) && str(d().keys.auth, 8, 100)
+          && optStr('ua', 200) && d().createdAt == request.time;
+      }
+    }
+
+    // ---------- Jetons Siri (ajout aux courses sans ouvrir l'app) ----------
+    // Identifiant = empreinte SHA-256 du jeton : le jeton lui-même n'est jamais stocké.
+    match /apiTokens/{hash} {
+      allow get, list: if signedIn() && resource.data.uid == uid();
+      allow create: if signedIn() && hash.size() == 64 && only(['uid', 'hid', 'label', 'createdAt'])
+        && d().uid == uid() && str(d().hid, 1, 64) && isMember(d().hid)
+        && str(d().label, 1, 40) && d().createdAt == request.time;
+      allow update: if false;
+      allow delete: if signedIn() && resource.data.uid == uid();
     }
 
     // ---------- Invitations : code long et aléatoire, valable 48 h ----------
@@ -165,11 +189,12 @@ service cloud.firestore {
       match /recipes/{id} {
         allow read: if isMember(hid);
         allow create, update: if canWrite(hid)
-          && only(['name', 'servings', 'prepTime', 'tags', 'ingredients', 'steps', 'lastPlanned', 'source', 'by', 'updatedAt'])
+          && only(['name', 'servings', 'prepTime', 'tags', 'ingredients', 'steps', 'lastPlanned', 'source', 'url', 'by', 'updatedAt'])
           && str(d().name, 1, 80) && d().servings is int && d().servings >= 1 && d().servings <= 50
           && optNum('prepTime', 0, 1440) && optList('tags', 10) && d().ingredients is list && d().ingredients.size() <= 60
           && optList('steps', 40) && (d().get('lastPlanned', null) == null || isDay(d().lastPlanned))
-          && optStr('source', 20) && stamped();
+          && optStr('source', 20) && (d().get('url', null) == null || (str(d().url, 8, 500) && d().url.matches('^https?://.*')))
+          && stamped();
         allow delete: if canWrite(hid);
       }
 
@@ -192,6 +217,15 @@ service cloud.firestore {
           && d().favorite is bool && num(d().order, 0, 10000) && d().provider in ['shortcuts', 'hue-cloud']
           && optStr('target', 120) && stamped();
         allow delete: if canWrite(hid);
+      }
+
+      // ---------- « Au magasin » : qui fait les courses en ce moment (un document par personne) ----------
+      match /presence/{mid} {
+        allow read: if isMember(hid);
+        allow create, update: if canWrite(hid) && mid == uid()
+          && only(['listId', 'since', 'by', 'updatedAt']) && str(d().listId, 1, 64)
+          && d().since is timestamp && stamped();
+        allow delete: if (signedIn() && mid == uid()) || isAdmin(hid);
       }
 
       // ---------- Fil d'activité : ajout seulement, à son nom ----------

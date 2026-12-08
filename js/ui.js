@@ -6,6 +6,9 @@ export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => (
 
 // Jeu d'icônes cohérent : grille 24, trait 1.8, extrémités arrondies.
 const P = {
+  bell: '<path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 1.5H5z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/>',
+  mic: '<rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5"/>',
+  store: '<path d="M4 9.5l1.5-5h13l1.5 5M4 9.5h16M4 9.5a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0M5.5 12v7.5h13V12"/><path d="M10 19.5v-4h4v4"/>',
   home: '<path d="M4 10.5L12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5H15v-5.5H9v5.5H5.5A1.5 1.5 0 0 1 4 19z"/>',
   cart: '<path d="M3.5 4.5h2.2l2 10.5h10.3l1.8-7.5H6.6"/><circle cx="9.5" cy="19" r="1.4"/><circle cx="17" cy="19" r="1.4"/>',
   tasks: '<rect x="4" y="4" width="16" height="16" rx="4.5"/><path d="M8.3 12.2l2.6 2.6 4.9-5.3"/>',
@@ -151,8 +154,7 @@ export function timeAgo(date) {
   return fmtDate(date, { day: 'numeric', month: 'short' });
 }
 
-export const normalize = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
-export const keyOf = (s) => normalize(s).replace(/s\b/g, '').slice(0, 80) || 'x';
+export { normalize, keyOf } from './parse.js';
 export const plural = (n, one, many) => `${n} ${n > 1 ? many : one}`;
 export const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 export const haptic = () => { try { navigator.vibrate?.(8); } catch { /* iOS : pas de vibration web */ } };
@@ -272,6 +274,7 @@ export function errMsg(e) {
   if (c.includes('invalid-email')) return 'Adresse e-mail invalide.';
   if (c.includes('invalid-action-code') || c.includes('expired-action-code')) return 'Ce lien de connexion a expiré ou a déjà servi. Demandez-en un nouveau.';
   if (c.includes('unauthorized-domain')) return "Ce domaine n'est pas autorisé dans Firebase (voir le guide).";
+  if (c === 'server-disabled') return 'Cette fonction demande les fonctions serveur (voir le guide, étape 11).';
   if (c.includes('failed-precondition')) return "Action impossible hors connexion : réessayez une fois en ligne.";
   return e?.message || 'Une erreur est survenue.';
 }

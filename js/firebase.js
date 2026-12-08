@@ -4,7 +4,7 @@ import { getAuth, connectAuthEmulator, indexedDBLocalPersistence, browserLocalPe
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager, connectFirestoreEmulator,
 } from '../vendor/firebase/firebase-firestore.js';
-import { firebaseConfig, useEmulators, emulatorHost } from './firebase-config.js';
+import { firebaseConfig, useEmulators, emulatorHost, serverFeatures, functionsRegion } from './firebase-config.js';
 
 const cfg = useEmulators
   ? { ...firebaseConfig, apiKey: 'demo-key', projectId: 'demo-foyer', authDomain: 'demo-foyer.firebaseapp.com' }
@@ -29,3 +29,27 @@ if (useEmulators) {
   connectFirestoreEmulator(db, emulatorHost, 8181);
 }
 export { useEmulators, getAuth };
+
+/** Fonctions serveur : disponibles en local (émulateur) ou une fois déployées (serverFeatures). */
+export const server = {
+  enabled: useEmulators || serverFeatures,
+  url: (name) => (useEmulators
+    ? `http://${emulatorHost}:5001/${cfg.projectId}/${functionsRegion}/${name}`
+    : `https://${functionsRegion}-${cfg.projectId}.cloudfunctions.net/${name}`),
+};
+
+/** Appel authentifié (jeton Firebase de l'utilisateur) d'une fonction HTTP. */
+export async function callServer(name, body) {
+  if (!server.enabled) throw Object.assign(new Error('Fonction serveur non activée.'), { code: 'server-disabled' });
+  const token = await auth.currentUser?.getIdToken();
+  if (!token) throw Object.assign(new Error('Non connecté.'), { code: 'unauthenticated' });
+  let res;
+  try {
+    res = await fetch(server.url(name), {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body),
+    });
+  } catch { throw Object.assign(new Error('Serveur injoignable.'), { code: 'unavailable' }); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || `Erreur ${res.status}`), { code: data.code || 'server', status: res.status });
+  return data;
+}

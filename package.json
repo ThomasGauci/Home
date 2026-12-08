@@ -4,8 +4,10 @@
   "type": "module",
   "description": "Foyer — PWA familiale (courses, tâches, menus, lumières). Aucune compilation : ce fichier ne sert qu'aux tests des règles et à l'émulateur.",
   "scripts": {
-    "emulators": "firebase emulators:start --only auth,firestore",
+    "emulators": "node tools/sync-shared.mjs && firebase emulators:start --only auth,firestore,functions",
     "test:rules": "firebase emulators:exec --only firestore \"node --test tests/rules.test.mjs\"",
+    "test:server": "node tools/sync-shared.mjs && firebase emulators:exec --only firestore \"node --test tests/parse.test.mjs functions/test/server.test.mjs\"",
+    "test": "npm run test:rules && npm run test:server",
     "serve": "node tools/serve.mjs",
     "icons": "node tools/make-icons.mjs"
   },
