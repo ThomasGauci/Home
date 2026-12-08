@@ -1,0 +1,24 @@
+{
+  "name": "Foyer — la maison en famille",
+  "short_name": "Foyer",
+  "description": "Courses, tâches, menus et lumières de la maison, partagés en temps réel avec toute la famille.",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "id": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0d0b0a",
+  "theme_color": "#0d0b0a",
+  "categories": ["lifestyle", "productivity", "food"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Courses", "url": "./#/courses" },
+    { "name": "Tâches", "url": "./#/taches" },
+    { "name": "Menus", "url": "./#/menus" }
+  ]
+}

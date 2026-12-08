@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#0d0b0a" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f5f0ea" media="(prefers-color-scheme: light)">
+  <meta name="color-scheme" content="dark light">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Foyer">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="description" content="Courses, tâches, menus et lumières de la maison, partagés en temps réel avec toute la famille.">
+  <title>Foyer</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="modulepreload" href="vendor/firebase/firebase-app.js">
+  <link rel="modulepreload" href="vendor/firebase/firebase-auth.js">
+  <link rel="modulepreload" href="vendor/firebase/firebase-firestore.js">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body class="no-tabbar">
+  <div class="ambient" aria-hidden="true"></div>
+  <div id="syncbar" class="syncbar" role="status" aria-live="polite"></div>
+  <main id="view" class="view"><div class="spinner" aria-label="Chargement"></div></main>
+  <nav id="tabbar" class="tabbar" aria-label="Navigation principale" hidden></nav>
+  <div id="sheets"></div>
+  <div id="toasts" aria-live="polite"></div>
+  <noscript><p style="padding:24px">Foyer a besoin de JavaScript.</p></noscript>
+</body>
+</html>

@@ -1,0 +1,207 @@
+rules_version = '2';
+
+// Règles Foyer — fermées par défaut.
+// Seuls les membres connectés d'un foyer lisent et écrivent ses données ; chaque champ est validé (type, taille).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- Fonctions communes ----------
+    function signedIn() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+    function memberPath(hid) { return /databases/$(database)/documents/households/$(hid)/members/$(uid()); }
+    function isMember(hid) { return signedIn() && exists(memberPath(hid)); }
+    function isAdmin(hid) { return isMember(hid) && get(memberPath(hid)).data.role == 'admin'; }
+    // Écritures : membre après l'écriture (permet les lots « créer le foyer » ou « rejoindre » en une fois).
+    function canWrite(hid) { return signedIn() && existsAfter(memberPath(hid)); }
+
+    function d() { return request.resource.data; }
+    function str(v, min, max) { return v is string && v.size() >= min && v.size() <= max; }
+    function num(v, min, max) { return (v is int || v is float) && v >= min && v <= max; }
+    function optStr(k, max) { return !(k in d()) || d()[k] == null || str(d()[k], 0, max); }
+    function optNum(k, min, max) { return !(k in d()) || d()[k] == null || num(d()[k], min, max); }
+    function optTs(k) { return !(k in d()) || d()[k] == null || d()[k] is timestamp; }
+    function optList(k, max) { return !(k in d()) || (d()[k] is list && d()[k].size() <= max); }
+    function isDay(v) { return v is string && v.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
+    function stamped() { return d().by == uid() && d().updatedAt == request.time; }
+    function only(keys) { return d().keys().hasOnly(keys); }
+    function has(keys) { return d().keys().hasAll(keys); }
+
+    // ---------- Utilisateur : uniquement soi-même ----------
+    match /users/{userId} {
+      allow read, delete: if signedIn() && uid() == userId;
+      allow create, update: if signedIn() && uid() == userId
+        && only(['households', 'current', 'updatedAt'])
+        && d().households is list && d().households.size() <= 20
+        && optStr('current', 64);
+    }
+
+    // ---------- Invitations : code long et aléatoire, valable 48 h ----------
+    // Lecture unitaire seulement (connaître le code est la preuve d'invitation) ; jamais de liste.
+    match /invites/{code} {
+      allow get: if signedIn();
+      allow list, update: if false;
+      allow create: if signedIn() && code.size() >= 20 && code.size() <= 40
+        && only(['householdId', 'householdName', 'createdBy', 'createdAt'])
+        && str(d().householdId, 1, 64) && str(d().householdName, 1, 60)
+        && d().createdBy == uid() && d().createdAt == request.time
+        && isAdmin(d().householdId);
+      allow delete: if signedIn() && isAdmin(resource.data.householdId);
+    }
+
+    function validInvite(hid, code) {
+      return code is string
+        && exists(/databases/$(database)/documents/invites/$(code))
+        && get(/databases/$(database)/documents/invites/$(code)).data.householdId == hid
+        && request.time < get(/databases/$(database)/documents/invites/$(code)).data.createdAt + duration.value(48, 'h');
+    }
+
+    // ---------- Foyer ----------
+    match /households/{hid} {
+      function validHousehold() {
+        return only(['name', 'createdBy', 'createdAt', 'schemaVersion', 'activeInvite', 'by', 'updatedAt'])
+          && str(d().name, 1, 60) && d().createdBy is string && d().createdAt is timestamp
+          && d().schemaVersion is int && d().schemaVersion >= 1 && d().schemaVersion <= 1000
+          && (d().activeInvite == null || (d().activeInvite is map && d().activeInvite.keys().hasOnly(['code', 'createdAt']) && str(d().activeInvite.code, 20, 40)))
+          && stamped();
+      }
+      allow read: if isMember(hid);
+      // Création : le fondateur s'inscrit administrateur dans le même lot d'écritures.
+      allow create: if signedIn() && validHousehold() && d().createdBy == uid() && d().createdAt == request.time
+        && getAfter(/databases/$(database)/documents/households/$(hid)/members/$(uid())).data.role == 'admin';
+      allow update: if isAdmin(hid) && validHousehold()
+        && d().createdBy == resource.data.createdBy && d().createdAt == resource.data.createdAt;
+      allow delete: if isAdmin(hid);
+
+      // ---------- Membres ----------
+      match /members/{mid} {
+        function validMember() {
+          return only(['name', 'color', 'role', 'joinedAt', 'invite', 'by', 'updatedAt'])
+            && str(d().name, 1, 30) && str(d().color, 1, 16) && d().role in ['admin', 'member']
+            && d().joinedAt is timestamp && optStr('invite', 40) && stamped();
+        }
+        allow read: if isMember(hid);
+        allow create: if signedIn() && mid == uid() && validMember() && d().joinedAt == request.time && (
+          // fondateur : uniquement dans le lot qui crée le foyer
+          (!exists(/databases/$(database)/documents/households/$(hid))
+            && getAfter(/databases/$(database)/documents/households/$(hid)).data.createdBy == uid()
+            && d().role == 'admin')
+          // invité : code valide et non expiré pour CE foyer, rôle membre uniquement
+          || (d().role == 'member' && validInvite(hid, d().invite))
+        );
+        allow update: if isMember(hid) && validMember() && d().joinedAt == resource.data.joinedAt && (
+          (mid == uid() && d().role == resource.data.role)   // modifier son prénom / sa couleur
+          || isAdmin(hid)                                     // l'administrateur gère les rôles
+        );
+        allow delete: if isAdmin(hid) || (signedIn() && mid == uid());
+      }
+
+      // ---------- Rayons ----------
+      match /aisles/{id} {
+        allow read: if isMember(hid);
+        allow create, update: if canWrite(hid) && id.size() <= 64
+          && only(['name', 'icon', 'order', 'by', 'updatedAt']) && str(d().name, 1, 40)
+          && optStr('icon', 24) && num(d().order, 0, 10000) && stamped();
+        allow delete: if canWrite(hid);
+      }
+
+      // ---------- Listes de courses ----------
+      match /lists/{id} {
+        allow read: if isMember(hid);
+        allow create, update: if canWrite(hid)
+          && only(['name', 'isDefault', 'order', 'by', 'updatedAt']) && str(d().name, 1, 40)
+          && d().isDefault is bool && num(d().order, 0, 10000) && stamped();
+        allow delete: if canWrite(hid);
+      }
+
+      // ---------- Articles ----------
+      match /items/{id} {
+        allow read: if isMember(hid);
+        allow create, update: if canWrite(hid)
+          && only(['listId', 'name', 'key', 'aisleId', 'qty', 'unit', 'note', 'addedBy', 'addedAt', 'status', 'checkedBy', 'checkedAt', 'sources', 'by', 'updatedAt'])
+          && has(['listId', 'name', 'key', 'aisleId', 'status', 'addedBy'])
+          && str(d().listId, 1, 64) && str(d().name, 1, 80) && str(d().key, 1, 80) && str(d().aisleId, 1, 64)
+          && optNum('qty', 0, 100000) && optStr('unit', 16) && optStr('note', 200)
+          && str(d().addedBy, 1, 128) && optTs('addedAt')
+          && d().status in ['todo', 'cart'] && optStr('checkedBy', 128) && optTs('checkedAt')
+          && optList('sources', 20) && stamped();
+        allow delete: if canWrite(hid);
+      }
+
+      // ---------- Historique d'achats (articles fréquents, autocomplétion) ----------
+      match /history/{id} {
+        allow read: if isMember(hid);
+        allow create, update: if canWrite(hid) && id.size() <= 80
+          && only(['name', 'aisleId', 'count', 'lastAt', 'by', 'updatedAt'])
+          && str(d().name, 1, 80) && str(d().aisleId, 1, 64) && d().count is int && d().count >= 0 && d().count <= 1000000
+          && optTs('lastAt') && stamped();
+        allow delete: if canWrite(hid);
+      }
+
+      // ---------- Catalogue accepté ----------
+      match /meta/{id} {
+        allow read: if isMember(hid);
+        allow create, update: if canWrite(hid) && id == 'catalog'
+          && only(['items', 'by', 'updatedAt']) && d().items is list && d().items.size() <= 600 && stamped();
+        allow delete: if canWrite(hid);
+      }
+
+      // ---------- Tâches ----------
+      match /tasks/{id} {
+        allow read: if isMember(hid);
+        allow create, update: if canWrite(hid) && id.size() <= 120
+          && only(['title', 'assignee', 'due', 'note', 'recurrence', 'status', 'doneBy', 'doneAt', 'seriesId', 'nextId', 'createdBy', 'by', 'updatedAt'])
+          && str(d().title, 1, 120) && optStr('assignee', 128) && isDay(d().due) && optStr('note', 500)
+          && (d().recurrence == null || (d().recurrence is map
+                && d().recurrence.keys().hasOnly(['type', 'days', 'every'])
+                && d().recurrence.type in ['daily', 'weekly', 'monthly', 'interval']
+                && (!('days' in d().recurrence) || (d().recurrence.days is list && d().recurrence.days.size() <= 7))
+                && (!('every' in d().recurrence) || (d().recurrence.every is int && d().recurrence.every >= 1 && d().recurrence.every <= 365))))
+          && d().status in ['open', 'done'] && optStr('doneBy', 128) && optTs('doneAt')
+          && optStr('seriesId', 64) && optStr('nextId', 120) && optStr('createdBy', 128) && stamped();
+        allow delete: if canWrite(hid);
+      }
+
+      // ---------- Recettes ----------
+      match /recipes/{id} {
+        allow read: if isMember(hid);
+        allow create, update: if canWrite(hid)
+          && only(['name', 'servings', 'prepTime', 'tags', 'ingredients', 'steps', 'lastPlanned', 'source', 'by', 'updatedAt'])
+          && str(d().name, 1, 80) && d().servings is int && d().servings >= 1 && d().servings <= 50
+          && optNum('prepTime', 0, 1440) && optList('tags', 10) && d().ingredients is list && d().ingredients.size() <= 60
+          && optList('steps', 40) && (d().get('lastPlanned', null) == null || isDay(d().lastPlanned))
+          && optStr('source', 20) && stamped();
+        allow delete: if canWrite(hid);
+      }
+
+      // ---------- Repas planifiés (id = AAAA-MM-JJ_lunch|dinner) ----------
+      match /meals/{id} {
+        allow read: if isMember(hid);
+        allow create, update: if canWrite(hid) && id == d().date + '_' + d().slot
+          && only(['date', 'slot', 'recipeId', 'title', 'servings', 'by', 'updatedAt'])
+          && isDay(d().date) && d().slot in ['lunch', 'dinner'] && optStr('recipeId', 64)
+          && str(d().title, 1, 80) && optNum('servings', 1, 50) && stamped();
+        allow delete: if canWrite(hid);
+      }
+
+      // ---------- Boutons lumières ----------
+      match /shortcuts/{id} {
+        allow read: if isMember(hid);
+        allow create, update: if canWrite(hid)
+          && only(['name', 'shortcut', 'icon', 'color', 'favorite', 'order', 'provider', 'target', 'by', 'updatedAt'])
+          && str(d().name, 1, 40) && str(d().shortcut, 1, 80) && str(d().icon, 1, 24) && str(d().color, 1, 16)
+          && d().favorite is bool && num(d().order, 0, 10000) && d().provider in ['shortcuts', 'hue-cloud']
+          && optStr('target', 120) && stamped();
+        allow delete: if canWrite(hid);
+      }
+
+      // ---------- Fil d'activité : ajout seulement, à son nom ----------
+      match /activity/{id} {
+        allow read: if isMember(hid);
+        allow create: if canWrite(hid) && only(['type', 'text', 'by', 'at'])
+          && str(d().type, 1, 20) && str(d().text, 1, 200) && d().by == uid() && d().at == request.time;
+        allow update: if false;
+        allow delete: if isAdmin(hid);
+      }
+    }
+  }
+}
